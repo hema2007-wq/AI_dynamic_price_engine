@@ -2,7 +2,8 @@
 title: 'Data Ingestion, Synthetic SKU/Pricing Layer, & Live Replay Engine'
 type: 'feature'
 created: '2026-08-13'
-status: 'ready-for-dev'
+status: 'done'
+baseline_commit: '4d142ccd98689f41ccb3e450c19aa33c5a54ada3'
 review_loop_iteration: 0
 context: ['{project-root}/_bmad-output/planning-artifacts/prds/prd-CDC-2026-08-13/prd.md', '{project-root}/_bmad-output/planning-artifacts/prds/prd-CDC-2026-08-13/addendum.md']
 ---
@@ -43,27 +44,29 @@ context: ['{project-root}/_bmad-output/planning-artifacts/prds/prd-CDC-2026-08-1
 
 - `_bmad-output/planning-artifacts/prds/prd-CDC-2026-08-13/prd.md` -- FR-1/FR-2/FR-3 source of truth (read-only)
 - `_bmad-output/planning-artifacts/prds/prd-CDC-2026-08-13/addendum.md` -- exact synthesis algorithm + Rossmann field list (read-only)
-- `backend/app/models.py` -- NEW: `Location`, `SKU`, `DailyRecord` ORM models, `source` column on every real/synthetic field
-- `backend/app/db.py` -- NEW: SQLAlchemy engine/session, `create_all`
-- `backend/app/config.py` -- NEW: settings (DB URL, raw-data dir, replay speed)
-- `backend/app/ingest.py` -- NEW: FR-1
-- `backend/app/synthesize.py` -- NEW: FR-2
-- `backend/app/replay.py` -- NEW: FR-3
-- `backend/data/raw/` -- user-provided Kaggle CSVs live here (gitignored, not committed)
+- `backend/app/models.py` -- `Location`, `DailyRecord` (real, Location×day grain), `SKU` (carries hidden `true_elasticity`, synthetic-only diagnostic), `SKUDailyRecord` (synthetic, Location×SKU×day grain) -- kept as a separate grain from `DailyRecord` rather than nullable columns bolted onto it, so real vs. synthetic rows never overlap in one row
+- `backend/app/db.py` -- SQLAlchemy engine/session, `init_db()`
+- `backend/app/config.py` -- settings (DB URL, raw-data dir, replay speed), env-overridable
+- `backend/app/ingest.py` -- FR-1
+- `backend/app/synthesize.py` -- FR-2; quantity is generated via each SKU's hidden `true_elasticity` price-response (not a `revenue/price` identity — that construction was tried and rejected mid-build, see Spec Change Log), reconciled to real Sales via a day-level scalar
+- `backend/app/replay.py` -- FR-3, threaded `ReplayEngine`
+- `backend/app/__main__.py` -- manual runner for the Verification section's manual check
+- `backend/data/raw/` -- user-provided Kaggle CSVs live here (gitignored, not committed; `README.md` placeholder keeps the dir in git)
+- `backend/tests/` -- `conftest.py` + `test_ingest.py`, `test_synthesize.py`, `test_replay.py` (21 tests)
 
 ## Tasks & Acceptance
 
 **Execution:**
-- [ ] `backend/pyproject.toml` -- add deps (sqlalchemy, pandas, numpy, python-dotenv, pytest) -- establishes the Python project
-- [ ] `backend/app/config.py` -- DB_URL (default sqlite file), RAW_DATA_DIR, REPLAY_SPEED settings -- centralizes config, Postgres-swappable via env var
-- [ ] `backend/app/db.py` -- engine/session setup, `create_all` -- DB access layer
-- [ ] `backend/app/models.py` -- `Location`, `SKU`, `DailyRecord` tables with `source` column -- canonical schema per PRD Glossary
-- [ ] `backend/app/ingest.py` -- parse train.csv+store.csv, normalize, exclude+count closed/missing rows -- FR-1
-- [ ] `backend/app/synthesize.py` -- SKU catalog, price/cost, quantity split (±2%), independent price-variation injection -- FR-2, per addendum algorithm
-- [ ] `backend/app/replay.py` -- emit rows in date order at configurable speed; pause/resume/reset -- FR-3
-- [ ] `backend/tests/fixtures/mini_train.csv`, `mini_store.csv` -- NEW ~10-row fixture, 2-3 stores -- enables testing without the full Kaggle download
-- [ ] `backend/tests/test_ingest.py`, `test_synthesize.py`, `test_replay.py` -- unit tests covering the I/O matrix -- verifies FR-1/2/3 consequences
-- [ ] `.gitignore` -- exclude `backend/data/raw/*.csv`, venv, `__pycache__` -- keeps the large real dataset out of git
+- [x] `backend/pyproject.toml` -- add deps (sqlalchemy, pandas, numpy, python-dotenv, pytest) -- establishes the Python project
+- [x] `backend/app/config.py` -- DB_URL (default sqlite file), RAW_DATA_DIR, REPLAY_SPEED settings -- centralizes config, Postgres-swappable via env var
+- [x] `backend/app/db.py` -- engine/session setup, `create_all` -- DB access layer
+- [x] `backend/app/models.py` -- `Location`, `SKU`, `DailyRecord` tables with `source` column -- canonical schema per PRD Glossary
+- [x] `backend/app/ingest.py` -- parse train.csv+store.csv, normalize, exclude+count closed/missing rows -- FR-1
+- [x] `backend/app/synthesize.py` -- SKU catalog, price/cost, quantity split (±2%), independent price-variation injection -- FR-2, per addendum algorithm
+- [x] `backend/app/replay.py` -- emit rows in date order at configurable speed; pause/resume/reset -- FR-3
+- [x] `backend/tests/fixtures/mini_train.csv`, `mini_store.csv` -- NEW ~10-row fixture, 2-3 stores -- enables testing without the full Kaggle download
+- [x] `backend/tests/test_ingest.py`, `test_synthesize.py`, `test_replay.py` -- unit tests covering the I/O matrix -- verifies FR-1/2/3 consequences
+- [x] `.gitignore` -- exclude `backend/data/raw/*.csv`, venv, `__pycache__` -- keeps the large real dataset out of git
 
 **Acceptance Criteria:**
 - Given the mini fixture CSVs, when `ingest.py` runs, then every row is queryable by Location and date, and closed/missing rows are excluded with a reported count.
