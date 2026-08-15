@@ -18,6 +18,7 @@ export function SkuDrilldown({ skus, selectedSkuId, onSelect }: Props) {
   const [elasticity, setElasticity] = useState<ElasticityOut | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [skuFilter, setSkuFilter] = useState("");
 
   useEffect(() => {
     if (selectedSkuId === null) return;
@@ -42,12 +43,33 @@ export function SkuDrilldown({ skus, selectedSkuId, onSelect }: Props) {
       ? { price: curve.current_price, predicted_quantity: forecast.p50 }
       : null;
 
+  // At full-catalog scale (thousands of SKUs) rendering every list item is
+  // sluggish -- filter first, then cap what actually hits the DOM.
+  const LIST_CAP = 200;
+  const filteredSkus = skus.filter(
+    (s) => skuFilter === "" || s.sku_code.toLowerCase().includes(skuFilter.toLowerCase()) || s.category.toLowerCase().includes(skuFilter.toLowerCase()),
+  );
+  const shownSkus = filteredSkus.slice(0, LIST_CAP);
+
   return (
     <div className="card">
       <h2>SKU demand curve</h2>
       <div className="two-col">
-        <div className="sku-list">
-          {skus.map((s) => (
+        <div>
+          <input
+            type="text"
+            placeholder="Search SKU or category…"
+            value={skuFilter}
+            onChange={(e) => setSkuFilter(e.target.value)}
+            style={{ width: "100%", marginBottom: 8 }}
+          />
+          {filteredSkus.length > LIST_CAP && (
+            <div style={{ fontSize: "0.72rem", color: "var(--text-muted)", marginBottom: 6 }}>
+              showing first {LIST_CAP} of {filteredSkus.length} matches — refine search
+            </div>
+          )}
+          <div className="sku-list">
+          {shownSkus.map((s) => (
             <button
               key={s.sku_id}
               className={s.sku_id === selectedSkuId ? "active" : ""}
@@ -57,6 +79,7 @@ export function SkuDrilldown({ skus, selectedSkuId, onSelect }: Props) {
               {s.is_control_group ? " (control)" : ""}
             </button>
           ))}
+          </div>
         </div>
         <div>
           {error && <div className="error-banner">{error}</div>}

@@ -240,8 +240,8 @@ def list_audit_log(sku_id: int | None = None, limit: int = 200, db: Session = De
 
 
 @app.get("/metrics/outcome")
-def get_outcome_metrics(db: Session = Depends(get_db)) -> dict:
-    result = metrics.compute_outcome_metrics(db)
+def get_outcome_metrics(refresh: bool = False, db: Session = Depends(get_db)) -> dict:
+    result = metrics.compute_outcome_metrics(db, force_refresh=refresh)
     return {
         "revenue_lift": asdict(result.revenue_lift),
         "forecast_accuracy": asdict(result.forecast_accuracy),

@@ -116,11 +116,13 @@ export interface OutcomeMetrics {
     control_realized_revenue: number;
     n_treatment_skus: number;
     n_control_skus: number;
+    sampled: boolean;
   };
   forecast_accuracy: {
     mean_wape: number | null;
     mean_pinball_loss: number | null;
     n_skus: number;
+    sampled: boolean;
   };
   elasticity_stability: {
     mean_std: number | null;

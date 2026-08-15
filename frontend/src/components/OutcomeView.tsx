@@ -47,6 +47,9 @@ export function OutcomeView() {
       <p className="footer-note" style={{ marginTop: -6 }}>
         Modeled backtest: revenue lift is projected via the same elasticity model used to price, compared against
         realized history — not a live A/B result (see PRD §4.10).
+        {(lift.sampled || forecast.sampled) && (
+          <> Large catalog — revenue lift and forecast accuracy are computed from a fixed random sample, not every SKU.</>
+        )}
       </p>
       <div className="stat-grid">
         <div className="stat-tile">

@@ -7,12 +7,19 @@ interface Props {
   onSelectSku?: (skuId: number) => void;
 }
 
+const PAGE_SIZE = 50;
+
 // FR-18: live-updating price grid with a visible "just changed" indicator.
+// Paginated client-side -- at full-catalog scale (thousands of SKUs
+// across 1,000+ locations) an unpaginated table would render every row
+// at once and make the tab sluggish.
 export function PriceGrid({ lastEvent, onSelectSku }: Props) {
   const [rows, setRows] = useState<PriceGridItem[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [flashIds, setFlashIds] = useState<Set<number>>(new Set());
   const [filter, setFilter] = useState("");
+  const [locationFilter, setLocationFilter] = useState("");
+  const [page, setPage] = useState(0);
 
   async function load() {
     try {
@@ -51,10 +58,19 @@ export function PriceGrid({ lastEvent, onSelectSku }: Props) {
 
   const visible = rows.filter(
     (r) =>
-      filter === "" ||
-      r.sku_code.toLowerCase().includes(filter.toLowerCase()) ||
-      r.category.toLowerCase().includes(filter.toLowerCase()),
+      (filter === "" ||
+        r.sku_code.toLowerCase().includes(filter.toLowerCase()) ||
+        r.category.toLowerCase().includes(filter.toLowerCase())) &&
+      (locationFilter === "" || String(r.location_id) === locationFilter),
   );
+
+  useEffect(() => {
+    setPage(0);
+  }, [filter, locationFilter]);
+
+  const pageCount = Math.max(1, Math.ceil(visible.length / PAGE_SIZE));
+  const clampedPage = Math.min(page, pageCount - 1);
+  const pageRows = visible.slice(clampedPage * PAGE_SIZE, (clampedPage + 1) * PAGE_SIZE);
 
   return (
     <div className="card">
@@ -67,49 +83,73 @@ export function PriceGrid({ lastEvent, onSelectSku }: Props) {
           value={filter}
           onChange={(e) => setFilter(e.target.value)}
         />
-        <span style={{ fontSize: "0.78rem", color: "var(--text-muted)" }}>{visible.length} SKUs</span>
+        <input
+          type="text"
+          placeholder="Location id…"
+          value={locationFilter}
+          onChange={(e) => setLocationFilter(e.target.value)}
+          style={{ width: 110 }}
+        />
+        <span style={{ fontSize: "0.78rem", color: "var(--text-muted)" }}>
+          {visible.length} SKUs{rows.length > PAGE_SIZE ? ` (of ${rows.length} total)` : ""}
+        </span>
       </div>
       {visible.length === 0 ? (
-        <div className="empty-state">No SKUs yet — ingest and synthesize data, then reload.</div>
+        <div className="empty-state">No SKUs match — ingest/synthesize data, or clear filters.</div>
       ) : (
-        <table>
-          <thead>
-            <tr>
-              <th>SKU</th>
-              <th>Location</th>
-              <th>Category</th>
-              <th>Base price</th>
-              <th>Current price</th>
-              <th>Last changed</th>
-              <th></th>
-            </tr>
-          </thead>
-          <tbody>
-            {visible.map((row) => (
-              <tr key={row.sku_id} className={flashIds.has(row.sku_id) ? "flash" : ""}>
-                <td>{row.sku_code}</td>
-                <td>{row.location_id}</td>
-                <td>{row.category}</td>
-                <td>{row.base_price.toFixed(2)}</td>
-                <td className="price-move">{row.current_price.toFixed(2)}</td>
-                <td>
-                  {row.is_control_group ? (
-                    <span className="badge control">control group</span>
-                  ) : (
-                    row.last_price_change_date ?? "—"
-                  )}
-                </td>
-                <td>
-                  {onSelectSku && (
-                    <button className="btn" onClick={() => onSelectSku(row.sku_id)}>
-                      Drill in
-                    </button>
-                  )}
-                </td>
+        <>
+          <table>
+            <thead>
+              <tr>
+                <th>SKU</th>
+                <th>Location</th>
+                <th>Category</th>
+                <th>Base price</th>
+                <th>Current price</th>
+                <th>Last changed</th>
+                <th></th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {pageRows.map((row) => (
+                <tr key={row.sku_id} className={flashIds.has(row.sku_id) ? "flash" : ""}>
+                  <td>{row.sku_code}</td>
+                  <td>{row.location_id}</td>
+                  <td>{row.category}</td>
+                  <td>{row.base_price.toFixed(2)}</td>
+                  <td className="price-move">{row.current_price.toFixed(2)}</td>
+                  <td>
+                    {row.is_control_group ? (
+                      <span className="badge control">control group</span>
+                    ) : (
+                      row.last_price_change_date ?? "—"
+                    )}
+                  </td>
+                  <td>
+                    {onSelectSku && (
+                      <button className="btn" onClick={() => onSelectSku(row.sku_id)}>
+                        Drill in
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {pageCount > 1 && (
+            <div className="toolbar" style={{ marginTop: 12, marginBottom: 0 }}>
+              <button className="btn" disabled={clampedPage === 0} onClick={() => setPage(clampedPage - 1)}>
+                ← Prev
+              </button>
+              <span style={{ fontSize: "0.8rem", color: "var(--text-muted)" }}>
+                page {clampedPage + 1} / {pageCount}
+              </span>
+              <button className="btn" disabled={clampedPage >= pageCount - 1} onClick={() => setPage(clampedPage + 1)}>
+                Next →
+              </button>
+            </div>
+          )}
+        </>
       )}
     </div>
   );

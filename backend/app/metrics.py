@@ -10,13 +10,29 @@ elasticity model used to price, not an observed alternate-universe number.
 from __future__ import annotations
 
 import datetime as dt
+import time
 from dataclasses import dataclass, field
 
 import numpy as np
 from sqlalchemy.orm import Session
 
 from . import demand_analytics
+from .config import settings
 from .models import SKU, Proposal, SKUDailyRecord
+
+_SAMPLE_SEED = 20260813  # PRD creation date, arbitrary but fixed -- reproducible sampling across calls
+
+
+def _maybe_sample(skus: list[SKU]) -> tuple[list[SKU], bool]:
+    """Above `settings.metrics_sample_size` SKUs, a per-SKU model fit
+    (forecast/elasticity) over the full catalog is minutes, not seconds --
+    sample instead, disclosed via the returned `sampled` flag rather than
+    silently returning a full-catalog-labeled number computed on a subset."""
+    if len(skus) <= settings.metrics_sample_size:
+        return skus, False
+    rng = np.random.default_rng(_SAMPLE_SEED)
+    idx = rng.choice(len(skus), size=settings.metrics_sample_size, replace=False)
+    return [skus[i] for i in sorted(idx)], True
 
 
 @dataclass
@@ -27,6 +43,7 @@ class RevenueLift:
     control_realized_revenue: float
     n_treatment_skus: int
     n_control_skus: int
+    sampled: bool = False
 
 
 @dataclass
@@ -34,6 +51,7 @@ class ForecastAccuracy:
     mean_wape: float | None
     mean_pinball_loss: float | None
     n_skus: int
+    sampled: bool = False
 
 
 @dataclass
@@ -82,7 +100,8 @@ def _revenue_lift(session: Session) -> RevenueLift:
     n_treatment = 0
     n_control = 0
 
-    for sku in session.query(SKU).all():
+    skus, sampled = _maybe_sample(session.query(SKU).all())
+    for sku in skus:
         rows = session.query(SKUDailyRecord).filter_by(sku_id=sku.id).all()
         if not rows:
             continue
@@ -124,6 +143,7 @@ def _revenue_lift(session: Session) -> RevenueLift:
         control_realized_revenue=control_realized,
         n_treatment_skus=n_treatment,
         n_control_skus=n_control,
+        sampled=sampled,
     )
 
 
@@ -131,7 +151,8 @@ def _forecast_accuracy(session: Session) -> ForecastAccuracy:
     wapes: list[float] = []
     pinballs: list[float] = []
     n = 0
-    for sku in session.query(SKU).filter_by(is_control_group=False).all():
+    skus, sampled = _maybe_sample(session.query(SKU).filter_by(is_control_group=False).all())
+    for sku in skus:
         try:
             forecast = demand_analytics.forecast_quantiles(session, sku.id)
         except demand_analytics.InsufficientDataError:
@@ -146,6 +167,7 @@ def _forecast_accuracy(session: Session) -> ForecastAccuracy:
         mean_wape=float(np.mean(wapes)) if wapes else None,
         mean_pinball_loss=float(np.mean(pinballs)) if pinballs else None,
         n_skus=n,
+        sampled=sampled,
     )
 
 
@@ -211,8 +233,13 @@ def _decision_latency(session: Session) -> DecisionLatency:
     )
 
 
-def compute_outcome_metrics(session: Session) -> OutcomeMetrics:
-    """FR-23: all six Outcome-view metrics in one pass."""
+# Keyed by the session's bind (Engine) identity, not global -- so tests
+# (each with their own isolated tmp-file engine) never see another test's
+# or the production app's cached result.
+_cache: dict[object, tuple[OutcomeMetrics, float]] = {}
+
+
+def _compute_outcome_metrics_uncached(session: Session) -> OutcomeMetrics:
     return OutcomeMetrics(
         revenue_lift=_revenue_lift(session),
         forecast_accuracy=_forecast_accuracy(session),
@@ -220,3 +247,21 @@ def compute_outcome_metrics(session: Session) -> OutcomeMetrics:
         routing=_routing_stats(session),
         decision_latency=_decision_latency(session),
     )
+
+
+def compute_outcome_metrics(session: Session, force_refresh: bool = False) -> OutcomeMetrics:
+    """FR-23: all six Outcome-view metrics in one pass. Cached in-process
+    for `settings.metrics_cache_seconds` (addendum: "in-process/in-memory
+    cache... sufficient at this scale") since a full pass fits a model per
+    sampled SKU -- without a cache, the dashboard's own poll interval would
+    pay that cost on every tick.
+    """
+    key = session.get_bind()
+    now = time.monotonic()
+    cached = _cache.get(key)
+    if not force_refresh and cached is not None and (now - cached[1]) < settings.metrics_cache_seconds:
+        return cached[0]
+
+    result = _compute_outcome_metrics_uncached(session)
+    _cache[key] = (result, now)
+    return result

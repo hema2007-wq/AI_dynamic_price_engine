@@ -70,6 +70,20 @@ class Settings:
     # any deployed instance.
     api_auth_token: str = field(default_factory=lambda: os.getenv("API_AUTH_TOKEN", "dev-token-change-me"))
 
+    # FR-23: revenue-lift/forecast-accuracy in metrics.py fit a model per
+    # SKU. At full-catalog scale (thousands of SKUs) that's minutes, not
+    # seconds -- above this many SKUs, compute those two metrics from a
+    # seeded random sample instead of the full catalog (disclosed via
+    # `sampled`/`sample_size` on the result, not silently).
+    metrics_sample_size: int = field(default_factory=lambda: int(os.getenv("METRICS_SAMPLE_SIZE", "40")))
+
+    # Addendum's "in-process/in-memory cache for precomputed forecasts is
+    # sufficient at this scale" -- compute_outcome_metrics() is expensive
+    # per call (a model fit per sampled SKU); cache it for this many
+    # seconds so the dashboard's ~20s poll interval doesn't pay that cost
+    # on every tick.
+    metrics_cache_seconds: float = field(default_factory=lambda: float(os.getenv("METRICS_CACHE_SECONDS", "45")))
+
     @property
     def is_sqlite(self) -> bool:
         return self.db_url.startswith("sqlite")
