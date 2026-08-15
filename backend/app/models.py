@@ -23,6 +23,7 @@ import datetime as dt
 
 from sqlalchemy import (
     Date,
+    DateTime,
     Float,
     ForeignKey,
     Integer,
@@ -32,6 +33,10 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .db import Base
+
+
+def _utcnow() -> dt.datetime:
+    return dt.datetime.now(dt.timezone.utc)
 
 
 class Location(Base):
@@ -101,6 +106,19 @@ class SKU(Base):
     category: Mapped[str] = mapped_column(String, nullable=False)
     base_price: Mapped[float] = mapped_column(Float, nullable=False)
     base_cost: Mapped[float] = mapped_column(Float, nullable=False)
+    # The live/published price a Pricing Cycle reads as "current price" and
+    # `publish_price` (FR-13) updates. Distinct from `base_price`, which
+    # stays fixed as the Guardrail floor/ceiling anchor (FR-8) so bounds
+    # don't drift relative to a moving current price. Null until the first
+    # publish -- `live_price` below falls back to `base_price` until then.
+    current_price: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # FR-8's minimum-interval-between-changes rule needs to know when a SKU
+    # was last repriced. Null until the (future) publish path sets it.
+    last_price_change_date: Mapped[dt.date | None] = mapped_column(Date, nullable=True)
+    # FR-22: held-out Control Group membership. Permanently excluded from
+    # Proposals/Auto-apply/publish_price -- the Orchestrator (FR-12) skips
+    # a control-group SKU before any pricing computation ever runs for it.
+    is_control_group: Mapped[bool] = mapped_column(default=False, nullable=False)
     # Hidden ground-truth price elasticity of demand used to *generate* the
     # quantity series (synthesize.py). Not an organically observed field --
     # a synthetic-only diagnostic parameter that lets a later dashboard show
@@ -114,6 +132,13 @@ class SKU(Base):
     daily_records: Mapped[list["SKUDailyRecord"]] = relationship(
         back_populates="sku", cascade="all, delete-orphan"
     )
+
+    @property
+    def live_price(self) -> float:
+        """The price a Pricing Cycle should treat as 'current': the last
+        published price, or `base_price` if this SKU has never been
+        repriced yet."""
+        return self.current_price if self.current_price is not None else self.base_price
 
     def __repr__(self) -> str:  # pragma: no cover
         return f"<SKU {self.sku_code} loc={self.location_id} price={self.base_price}>"
@@ -144,3 +169,89 @@ class SKUDailyRecord(Base):
 
     def __repr__(self) -> str:  # pragma: no cover
         return f"<SKUDailyRecord sku={self.sku_id} date={self.date} qty={self.quantity} price={self.price}>"
+
+
+class PricingPolicyConfig(Base):
+    """Singleton (id=1) row of live-editable Guardrail/Routing thresholds
+    (FR-8, FR-9). Stored in the DB rather than code/env so FR-20's dashboard
+    surface can edit these and have the next Pricing Cycle honor them
+    without a backend redeploy.
+    """
+
+    __tablename__ = "pricing_policy_config"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
+    # Guardrail bounds (FR-8), expressed as a fraction of SKU.base_price.
+    floor_pct: Mapped[float] = mapped_column(Float, nullable=False, default=0.7)
+    ceiling_pct: Mapped[float] = mapped_column(Float, nullable=False, default=1.3)
+    max_change_pct: Mapped[float] = mapped_column(Float, nullable=False, default=0.10)
+    min_interval_days: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    # Comma-separated psychological price-point endings, e.g. "0.99,0.95".
+    rounding_endings: Mapped[str] = mapped_column(String, nullable=False, default="0.99,0.95")
+    # Routing thresholds (FR-9): a Proposal auto-applies only when BOTH the
+    # expected revenue impact and the elasticity CI width are below these.
+    auto_apply_max_impact_pct: Mapped[float] = mapped_column(Float, nullable=False, default=0.02)
+    auto_apply_max_confidence_width: Mapped[float] = mapped_column(Float, nullable=False, default=1.0)
+
+    def __repr__(self) -> str:  # pragma: no cover
+        return f"<PricingPolicyConfig floor={self.floor_pct} ceiling={self.ceiling_pct}>"
+
+
+class Proposal(Base):
+    """A candidate price change produced by the Price Optimiser Agent for
+    one SKU x Location (PRD Glossary), carrying the full decision trail --
+    forecast/elasticity inputs, guardrail outcome, routing decision, and
+    rationale -- so the Approval Queue (FR-19, later spec) and Audit Trail
+    (FR-12) have a single row to read per Pricing Cycle decision.
+    """
+
+    __tablename__ = "proposals"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    sku_id: Mapped[int] = mapped_column(ForeignKey("skus.id"), nullable=False)
+    cycle_date: Mapped[dt.date] = mapped_column(Date, nullable=False)
+    current_price: Mapped[float] = mapped_column(Float, nullable=False)
+    candidate_price: Mapped[float] = mapped_column(Float, nullable=False)  # pre-guardrail (FR-7)
+    final_price: Mapped[float] = mapped_column(Float, nullable=False)  # post-guardrail (FR-8)
+    elasticity_point: Mapped[float] = mapped_column(Float, nullable=False)
+    elasticity_ci_low: Mapped[float] = mapped_column(Float, nullable=False)
+    elasticity_ci_high: Mapped[float] = mapped_column(Float, nullable=False)
+    forecast_p50: Mapped[float] = mapped_column(Float, nullable=False)
+    guardrail_breach_reasons: Mapped[str] = mapped_column(String, nullable=False, default="")
+    suppressed_min_interval: Mapped[bool] = mapped_column(default=False, nullable=False)
+    context_degraded: Mapped[bool] = mapped_column(default=False, nullable=False)
+    route: Mapped[str] = mapped_column(String, nullable=False)  # "auto_apply" | "approval_queue"
+    routing_reason: Mapped[str] = mapped_column(String, nullable=False, default="")
+    rationale_text: Mapped[str] = mapped_column(String, nullable=False, default="")
+    rationale_source: Mapped[str] = mapped_column(String, nullable=False, default="")  # "llm" | "template"
+    # "pending_approval" | "auto_applied" | "approved" | "rejected" | "overridden" | "suppressed"
+    status: Mapped[str] = mapped_column(String, nullable=False, default="pending_approval")
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, nullable=False, default=_utcnow)
+    decided_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
+    decided_by: Mapped[str | None] = mapped_column(String, nullable=True)
+
+    sku: Mapped["SKU"] = relationship()
+
+    def __repr__(self) -> str:  # pragma: no cover
+        return f"<Proposal sku={self.sku_id} date={self.cycle_date} status={self.status}>"
+
+
+class AuditLogEntry(Base):
+    """FR-12/FR-17: an immutable, append-only record of every Pricing
+    Cycle's inputs, intermediate agent outputs, and final decision --
+    independent of the agents that wrote to it (PRD Glossary's Audit
+    Trail). No update/delete path exists at the ORM or API layer.
+    """
+
+    __tablename__ = "audit_log_entries"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    sku_id: Mapped[int | None] = mapped_column(ForeignKey("skus.id"), nullable=True)
+    proposal_id: Mapped[int | None] = mapped_column(ForeignKey("proposals.id"), nullable=True)
+    cycle_date: Mapped[dt.date | None] = mapped_column(Date, nullable=True)
+    event_type: Mapped[str] = mapped_column(String, nullable=False)
+    detail: Mapped[str] = mapped_column(String, nullable=False, default="")
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, nullable=False, default=_utcnow)
+
+    def __repr__(self) -> str:  # pragma: no cover
+        return f"<AuditLogEntry {self.event_type} sku={self.sku_id} date={self.cycle_date}>"
