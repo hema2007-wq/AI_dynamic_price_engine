@@ -35,6 +35,41 @@ class Settings:
     # Seconds of wall-clock time per simulated day emitted by the Replay Engine (FR-3).
     replay_speed: float = field(default_factory=lambda: float(os.getenv("REPLAY_SPEED", "1.0")))
 
+    # FR-5: minimum SKU-level (price, quantity) observation count required
+    # before `estimate_elasticity` trusts a SKU-level regression. Below this,
+    # it falls back to a category-level pooled estimate (cold-start guard,
+    # per addendum's degradation guidance).
+    min_sku_obs: int = field(default_factory=lambda: int(os.getenv("MIN_SKU_OBS", "30")))
+
+    # FR-4: default number of days ahead `forecast_quantiles` predicts, and
+    # the size (in days, from the end of a SKU's history) of the held-out
+    # slice WAPE is computed against.
+    forecast_horizon_days: int = field(default_factory=lambda: int(os.getenv("FORECAST_HORIZON_DAYS", "7")))
+    forecast_holdout_days: int = field(default_factory=lambda: int(os.getenv("FORECAST_HOLDOUT_DAYS", "14")))
+
+    # FR-11: Explanation Layer LLM (addendum: OpenAI primary, OpenRouter
+    # fallback -- both are OpenAI-SDK-compatible via base_url). Empty
+    # api_key means generate_rationale() always uses the templated fallback
+    # (never blocks demo/tests on network access or a missing credential).
+    openai_api_key: str = field(default_factory=lambda: os.getenv("OPENAI_API_KEY", ""))
+    openai_base_url: str | None = field(default_factory=lambda: os.getenv("OPENAI_BASE_URL") or None)
+    openai_model: str = field(default_factory=lambda: os.getenv("OPENAI_MODEL", "gpt-4o-mini"))
+
+    # FR-12: an MCP data source result older than this many days relative
+    # to the Pricing Cycle's date is treated as stale -- the cycle fails
+    # closed (last published price kept) rather than acting on it.
+    max_data_staleness_days: int = field(default_factory=lambda: int(os.getenv("MAX_DATA_STALENESS_DAYS", "30")))
+
+    # FR-22: default fraction of each Location's SKU catalog held out as
+    # the Control Group, never repriced.
+    control_group_fraction: float = field(default_factory=lambda: float(os.getenv("CONTROL_GROUP_FRACTION", "0.2")))
+
+    # FR-17: single authenticated operator role (no RBAC -- PRD non-goal).
+    # A write endpoint compares the request's Bearer token to this value.
+    # The default is a placeholder for local/demo use; override via env for
+    # any deployed instance.
+    api_auth_token: str = field(default_factory=lambda: os.getenv("API_AUTH_TOKEN", "dev-token-change-me"))
+
     @property
     def is_sqlite(self) -> bool:
         return self.db_url.startswith("sqlite")

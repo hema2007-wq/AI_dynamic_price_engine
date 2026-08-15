@@ -9,4 +9,5 @@ node_modules/
 backend/data/raw/*.csv
 *.egg-info/
 .pytest_cache/
+backend/.pytest_tmp/
 .DS_Store
