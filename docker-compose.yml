@@ -1,0 +1,55 @@
+# Local fallback stack (addendum.md, §Deployment): FastAPI + Postgres +
+# the React dashboard, runnable offline if the deployed URL fails during
+# the live demo. Not a separate divergent build -- same images/config the
+# deployed instance would use, just pointed at a local Postgres.
+#
+# One-time setup after `docker compose up -d db backend`:
+#   docker compose exec backend python -m app                      # ingest + synthesize
+#   docker compose exec backend python -c "from app.db import get_session; \
+#     from app.control_group import assign_control_group; assign_control_group(get_session())"
+# Then `docker compose up -d frontend` and open http://localhost:5173.
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: cdc
+      POSTGRES_USER: cdc
+      POSTGRES_PASSWORD: cdc_local_dev
+    volumes:
+      - cdc_pg_data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cdc"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    build: ./backend
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DB_URL: postgresql+psycopg2://cdc:cdc_local_dev@db:5432/cdc
+      RAW_DATA_DIR: /app/data/raw
+      API_AUTH_TOKEN: ${API_AUTH_TOKEN:-dev-token-change-me}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+    volumes:
+      - ./backend/data:/app/data
+    ports:
+      - "8000:8000"
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        VITE_API_BASE_URL: http://localhost:8000
+    depends_on:
+      - backend
+    ports:
+      - "5173:80"
+
+volumes:
+  cdc_pg_data:
