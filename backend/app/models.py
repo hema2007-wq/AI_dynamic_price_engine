@@ -229,6 +229,21 @@ class Proposal(Base):
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, nullable=False, default=_utcnow)
     decided_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
     decided_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    decision_reason: Mapped[str | None] = mapped_column(String, nullable=True)
+
+    # Full decision-trail fields (UI recommendation-detail page, spec
+    # sections 5/6): snapshotted at cycle time rather than recomputed from
+    # the SKU/policy config at read time, so the displayed chain always
+    # matches what was actually applied even if the guardrail config or
+    # SKU cost changes afterward (traceability).
+    cost: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    unclipped_lerner_price: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    floor_price: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    ceiling_price: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    confidence: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    forecast_p10: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    forecast_p90: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    elasticity_is_fallback: Mapped[bool] = mapped_column(default=False, nullable=False)
 
     sku: Mapped["SKU"] = relationship()
 

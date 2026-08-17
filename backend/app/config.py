@@ -75,7 +75,7 @@ class Settings:
     # seconds -- above this many SKUs, compute those two metrics from a
     # seeded random sample instead of the full catalog (disclosed via
     # `sampled`/`sample_size` on the result, not silently).
-    metrics_sample_size: int = field(default_factory=lambda: int(os.getenv("METRICS_SAMPLE_SIZE", "40")))
+    metrics_sample_size: int = field(default_factory=lambda: int(os.getenv("METRICS_SAMPLE_SIZE", "20")))
 
     # Addendum's "in-process/in-memory cache for precomputed forecasts is
     # sufficient at this scale" -- compute_outcome_metrics() is expensive

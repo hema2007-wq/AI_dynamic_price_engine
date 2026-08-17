@@ -25,6 +25,8 @@ class ProposalOut(BaseModel):
     id: int
     sku_id: int
     sku_code: str
+    category: str
+    location_id: int
     cycle_date: dt.date
     current_price: float
     candidate_price: float
@@ -32,7 +34,10 @@ class ProposalOut(BaseModel):
     elasticity_point: float
     elasticity_ci_low: float
     elasticity_ci_high: float
+    elasticity_is_fallback: bool
+    forecast_p10: float
     forecast_p50: float
+    forecast_p90: float
     guardrail_breach_reasons: str
     suppressed_min_interval: bool
     context_degraded: bool
@@ -44,6 +49,20 @@ class ProposalOut(BaseModel):
     created_at: dt.datetime
     decided_at: dt.datetime | None
     decided_by: str | None
+    decision_reason: str | None
+    # Decision-trail fields (Optimization/Guardrail sections)
+    cost: float
+    unclipped_lerner_price: float
+    floor_price: float
+    ceiling_price: float
+    confidence: float
+    # Derived at read time (api.py:_proposal_out), not stored -- same
+    # qty(p) = forecast_p50 * (p/current_price)**elasticity formula the
+    # /skus/{id}/demand-curve endpoint already uses, so it's guaranteed
+    # consistent with that chart.
+    expected_demand_units: float
+    expected_revenue_impact_per_day: float
+    expected_margin_impact_per_day: float
 
 
 class ForecastOut(BaseModel):
@@ -105,6 +124,11 @@ class GuardrailConfigIn(BaseModel):
 
 class OverrideRequest(BaseModel):
     override_price: float = Field(gt=0)
+    reason: str | None = None
+
+
+class RejectRequest(BaseModel):
+    reason: str | None = None
 
 
 class BulkActionRequest(BaseModel):
@@ -132,3 +156,40 @@ class ReplayStatusOut(BaseModel):
 
 class ReplaySpeedRequest(BaseModel):
     speed: float = Field(gt=0)
+
+
+class LocationOut(BaseModel):
+    id: int
+    store_type: str
+    assortment: str
+    competition_distance: float | None
+    promo2: int
+    sku_count: int
+    control_group_sku_count: int
+
+
+class PricingCycleSummaryOut(BaseModel):
+    cycle_date: dt.date
+    skus_analyzed: int
+    control_group_skipped: int
+    failed_closed: int
+    proposals_created: int
+    elasticity_reliable: int
+    elasticity_fallback: int
+    guardrail_adjusted: int
+    guardrail_unchanged: int
+    suppressed_min_interval: int
+    auto_applied: int
+    recommendations_ready: int
+    explanations_llm: int
+    explanations_template: int
+
+
+class PricingCycleDetailOut(PricingCycleSummaryOut):
+    pass
+
+
+class ElasticityWeekPoint(BaseModel):
+    week_label: str
+    mean_elasticity: float
+    n_obs: int

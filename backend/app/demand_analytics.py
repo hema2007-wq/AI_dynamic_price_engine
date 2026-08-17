@@ -38,6 +38,9 @@ from __future__ import annotations
 
 import datetime as dt
 import logging
+import threading
+import time
+import weakref
 from dataclasses import dataclass
 
 import numpy as np
@@ -48,6 +51,31 @@ from sqlalchemy.orm import Session
 
 from .config import settings
 from .models import SKU, DailyRecord, SKUDailyRecord
+
+# Both estimators are pure functions of a SKU's historical (price, quantity)
+# series (see module docstring: never reads SKU.current_price or
+# true_elasticity), which is synthesized once up front and never mutated
+# afterwards -- so re-fitting a LightGBM/OLS model for the same SKU within
+# a short window is wasted work, not freshness. This cache is what keeps
+# the dashboard (drilldown clicks, outcome metrics) and the replay engine's
+# own pricing cycles from re-training identical models for the same SKU
+# many times over. TTL is a safety margin, not a correctness requirement.
+_CACHE_TTL_SECONDS = 300.0
+_cache_lock = threading.Lock()
+# Keyed on the session's actual bound engine object (weakly -- entries
+# disappear when the engine does), not just sku_id: tests spin up isolated
+# per-test databases that reassign the same small integer SKU ids, and a
+# bare sku_id key would leak a cached result from one test's database into
+# another's. Weak keys (rather than id(engine)) also avoid a theoretical
+# id-reuse collision once a short-lived test engine is garbage collected.
+# The production app has exactly one long-lived engine, so this costs
+# nothing there.
+_forecast_cache: "weakref.WeakKeyDictionary[object, dict[tuple[int, int], tuple[float, QuantileForecast]]]" = (
+    weakref.WeakKeyDictionary()
+)
+_elasticity_cache: "weakref.WeakKeyDictionary[object, dict[int, tuple[float, ElasticityEstimate]]]" = (
+    weakref.WeakKeyDictionary()
+)
 
 logger = logging.getLogger(__name__)
 
@@ -217,10 +245,27 @@ def _predict_row(models: dict[float, LGBMRegressor], row: pd.DataFrame) -> tuple
 
 
 def forecast_quantiles(session: Session, sku_id: int, horizon: int | None = None) -> QuantileForecast:
+    """Cached FR-4 entry point -- see `_forecast_quantiles_uncached` for the
+    actual model fit. Cache key includes horizon since a different horizon
+    is a genuinely different forecast."""
+    horizon = settings.forecast_horizon_days if horizon is None else horizon
+    engine = session.get_bind()
+    key = (sku_id, horizon)
+    now = time.monotonic()
+    with _cache_lock:
+        cached = _forecast_cache.get(engine, {}).get(key)
+        if cached is not None and now - cached[0] < _CACHE_TTL_SECONDS:
+            return cached[1]
+    result = _forecast_quantiles_uncached(session, sku_id, horizon)
+    with _cache_lock:
+        _forecast_cache.setdefault(engine, {})[key] = (now, result)
+    return result
+
+
+def _forecast_quantiles_uncached(session: Session, sku_id: int, horizon: int) -> QuantileForecast:
     """FR-4: p10/p50/p90 demand forecast `horizon` days past a SKU's latest
     known day, plus WAPE against a held-out slice of actual history.
     """
-    horizon = settings.forecast_horizon_days if horizon is None else horizon
     if horizon < 1:
         raise ValueError("horizon must be >= 1")
 
@@ -414,6 +459,21 @@ def _pooled_frame(
 
 
 def estimate_elasticity(session: Session, sku_id: int) -> ElasticityEstimate:
+    """Cached FR-5 entry point -- see `_estimate_elasticity_uncached` for
+    the actual regression."""
+    engine = session.get_bind()
+    now = time.monotonic()
+    with _cache_lock:
+        cached = _elasticity_cache.get(engine, {}).get(sku_id)
+        if cached is not None and now - cached[0] < _CACHE_TTL_SECONDS:
+            return cached[1]
+    result = _estimate_elasticity_uncached(session, sku_id)
+    with _cache_lock:
+        _elasticity_cache.setdefault(engine, {})[sku_id] = (now, result)
+    return result
+
+
+def _estimate_elasticity_uncached(session: Session, sku_id: int) -> ElasticityEstimate:
     """FR-5: price elasticity point estimate + 95% CI for a SKU.
 
     Never reads `SKU.true_elasticity` -- see module docstring. Falls back

@@ -218,6 +218,14 @@ def propose_price_change(
     routing_reason: str,
     rationale_text: str,
     rationale_source: str,
+    cost: float = 0.0,
+    unclipped_lerner_price: float = 0.0,
+    floor_price: float = 0.0,
+    ceiling_price: float = 0.0,
+    confidence: float = 0.0,
+    forecast_p10: float = 0.0,
+    forecast_p90: float = 0.0,
+    elasticity_is_fallback: bool = False,
 ) -> int:
     """Pricing write-side (FR-13, FR-15): persist a Proposal (and its audit entry). Returns the Proposal id."""
     session = get_session()
@@ -240,6 +248,14 @@ def propose_price_change(
             routing_reason=routing_reason,
             rationale_text=rationale_text,
             rationale_source=rationale_source,
+            cost=cost,
+            unclipped_lerner_price=unclipped_lerner_price,
+            floor_price=floor_price,
+            ceiling_price=ceiling_price,
+            confidence=confidence,
+            forecast_p10=forecast_p10,
+            forecast_p90=forecast_p90,
+            elasticity_is_fallback=elasticity_is_fallback,
         )
         session.commit()
         return proposal_id

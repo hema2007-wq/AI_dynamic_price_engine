@@ -8,7 +8,7 @@ create tables. Swapping SQLite for Postgres is just changing DB_URL.
 
 from __future__ import annotations
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from .config import settings
@@ -20,8 +20,23 @@ class Base(DeclarativeBase):
 
 def make_engine(db_url: str | None = None):
     url = db_url or settings.db_url
-    connect_args = {"check_same_thread": False} if url.startswith("sqlite") else {}
-    return create_engine(url, connect_args=connect_args, future=True)
+    is_sqlite = url.startswith("sqlite")
+    connect_args = {"check_same_thread": False} if is_sqlite else {}
+    eng = create_engine(url, connect_args=connect_args, future=True)
+
+    if is_sqlite:
+        # WAL lets readers (dashboard polling) proceed while the replay
+        # engine writes, instead of raising "database is locked"; the
+        # busy_timeout is a belt-and-suspenders fallback for the rare
+        # writer-vs-writer collision WAL doesn't eliminate.
+        @event.listens_for(eng, "connect")
+        def _set_sqlite_pragma(dbapi_connection, _record):
+            cursor = dbapi_connection.cursor()
+            cursor.execute("PRAGMA journal_mode=WAL")
+            cursor.execute("PRAGMA busy_timeout=30000")
+            cursor.close()
+
+    return eng
 
 
 # Module-level default engine/session factory for convenience callers

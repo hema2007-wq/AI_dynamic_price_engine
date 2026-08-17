@@ -30,6 +30,8 @@ export interface Proposal {
   id: number;
   sku_id: number;
   sku_code: string;
+  category: string;
+  location_id: number;
   cycle_date: string;
   current_price: number;
   candidate_price: number;
@@ -37,7 +39,10 @@ export interface Proposal {
   elasticity_point: number;
   elasticity_ci_low: number;
   elasticity_ci_high: number;
+  elasticity_is_fallback: boolean;
+  forecast_p10: number;
   forecast_p50: number;
+  forecast_p90: number;
   guardrail_breach_reasons: string;
   suppressed_min_interval: boolean;
   context_degraded: boolean;
@@ -49,6 +54,50 @@ export interface Proposal {
   created_at: string;
   decided_at: string | null;
   decided_by: string | null;
+  decision_reason: string | null;
+  cost: number;
+  unclipped_lerner_price: number;
+  floor_price: number;
+  ceiling_price: number;
+  confidence: number;
+  expected_demand_units: number;
+  expected_revenue_impact_per_day: number;
+  expected_margin_impact_per_day: number;
+}
+
+export interface LocationOut {
+  id: number;
+  store_type: string;
+  assortment: string;
+  competition_distance: number | null;
+  promo2: number;
+  sku_count: number;
+  control_group_sku_count: number;
+}
+
+export interface PricingCycleSummary {
+  cycle_date: string;
+  skus_analyzed: number;
+  control_group_skipped: number;
+  failed_closed: number;
+  proposals_created: number;
+  elasticity_reliable: number;
+  elasticity_fallback: number;
+  guardrail_adjusted: number;
+  guardrail_unchanged: number;
+  suppressed_min_interval: number;
+  auto_applied: number;
+  recommendations_ready: number;
+  explanations_llm: number;
+  explanations_template: number;
+}
+
+export type PricingCycleDetail = PricingCycleSummary;
+
+export interface ElasticityWeekPoint {
+  week_label: string;
+  mean_elasticity: number;
+  n_obs: number;
 }
 
 export interface ForecastOut {
@@ -185,8 +234,16 @@ async function request<T>(path: string, options: RequestInit = {}, auth = false)
 export const api = {
   health: () => request<{ status: string }>("/health"),
   listPrices: () => request<PriceGridItem[]>("/prices"),
-  listProposals: (status?: string) =>
-    request<Proposal[]>(`/proposals${status ? `?status=${encodeURIComponent(status)}` : ""}`),
+  listProposals: (opts: { status?: string; cycleDate?: string; skuId?: number; limit?: number } = {}) => {
+    const params = new URLSearchParams();
+    if (opts.status) params.set("status", opts.status);
+    if (opts.cycleDate) params.set("cycle_date", opts.cycleDate);
+    if (opts.skuId !== undefined) params.set("sku_id", String(opts.skuId));
+    if (opts.limit) params.set("limit", String(opts.limit));
+    const qs = params.toString();
+    return request<Proposal[]>(`/proposals${qs ? `?${qs}` : ""}`);
+  },
+  getProposal: (id: number) => request<Proposal>(`/proposals/${id}`),
   getForecast: (skuId: number) => request<ForecastOut>(`/skus/${skuId}/forecast`),
   getElasticity: (skuId: number) => request<ElasticityOut>(`/skus/${skuId}/elasticity`),
   getDemandCurve: (skuId: number, nPoints = 9) =>
@@ -195,11 +252,16 @@ export const api = {
   updateGuardrailConfig: (patch: Partial<GuardrailConfig>) =>
     request<GuardrailConfig>("/guardrail-config", { method: "PUT", body: JSON.stringify(patch) }, true),
   approveProposal: (id: number) => request<Proposal>(`/proposals/${id}/approve`, { method: "POST" }, true),
-  rejectProposal: (id: number) => request<Proposal>(`/proposals/${id}/reject`, { method: "POST" }, true),
-  overrideProposal: (id: number, overridePrice: number) =>
+  rejectProposal: (id: number, reason?: string) =>
+    request<Proposal>(
+      `/proposals/${id}/reject`,
+      { method: "POST", body: JSON.stringify({ reason: reason ?? null }) },
+      true,
+    ),
+  overrideProposal: (id: number, overridePrice: number, reason?: string) =>
     request<Proposal>(
       `/proposals/${id}/override`,
-      { method: "POST", body: JSON.stringify({ override_price: overridePrice }) },
+      { method: "POST", body: JSON.stringify({ override_price: overridePrice, reason: reason ?? null }) },
       true,
     ),
   bulkAction: (proposalIds: number[], action: "approve" | "reject") =>
@@ -208,16 +270,26 @@ export const api = {
       { method: "POST", body: JSON.stringify({ proposal_ids: proposalIds, action }) },
       true,
     ),
-  listAuditLog: (skuId?: number, limit = 100) =>
-    request<AuditLogEntryOut[]>(
-      `/audit-log?limit=${limit}${skuId !== undefined ? `&sku_id=${skuId}` : ""}`,
-    ),
+  listAuditLog: (opts: { skuId?: number; eventType?: string; cycleDate?: string; limit?: number } = {}) => {
+    const params = new URLSearchParams();
+    params.set("limit", String(opts.limit ?? 200));
+    if (opts.skuId !== undefined) params.set("sku_id", String(opts.skuId));
+    if (opts.eventType) params.set("event_type", opts.eventType);
+    if (opts.cycleDate) params.set("cycle_date", opts.cycleDate);
+    return request<AuditLogEntryOut[]>(`/audit-log?${params.toString()}`);
+  },
   getOutcomeMetrics: () => request<OutcomeMetrics>("/metrics/outcome"),
+  getElasticityTimeseries: () => request<ElasticityWeekPoint[]>("/metrics/elasticity-timeseries"),
+  listLocations: () => request<LocationOut[]>("/locations"),
+  listPricingCycles: () => request<PricingCycleSummary[]>("/pricing-cycles"),
+  getPricingCycle: (date: string) => request<PricingCycleDetail>(`/pricing-cycles/${date}`),
   getReplayStatus: () => request<ReplayStatus>("/replay/status"),
   replayStart: () => request<ReplayStatus>("/replay/start", { method: "POST" }, true),
   replayPause: () => request<ReplayStatus>("/replay/pause", { method: "POST" }, true),
   replayResume: () => request<ReplayStatus>("/replay/resume", { method: "POST" }, true),
   replayReset: () => request<ReplayStatus>("/replay/reset", { method: "POST" }, true),
+  setReplaySpeed: (speed: number) =>
+    request<ReplayStatus>("/replay/speed", { method: "POST", body: JSON.stringify({ speed }) }, true),
   assignControlGroup: () =>
     request<{ control_group_sku_ids: number[]; count: number }>(
       "/admin/assign-control-group",

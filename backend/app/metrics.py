@@ -249,6 +249,33 @@ def _compute_outcome_metrics_uncached(session: Session) -> OutcomeMetrics:
     )
 
 
+def elasticity_timeseries(session: Session) -> list[dict]:
+    """Catalog-wide mean elasticity per week (Week 1 = the week of the
+    earliest `Proposal.cycle_date` seen), for the Analytics page's
+    elasticity-stability-over-time chart (UI spec section 12). Reuses the
+    elasticity already recorded on every Proposal, like `_elasticity_stability`
+    above, just bucketed by calendar week instead of per-SKU.
+    """
+    rows = session.query(Proposal.cycle_date, Proposal.elasticity_point).order_by(Proposal.cycle_date).all()
+    if not rows:
+        return []
+
+    first_date = rows[0][0]
+    buckets: dict[int, list[float]] = {}
+    for cycle_date, point in rows:
+        week_index = (cycle_date - first_date).days // 7 + 1
+        buckets.setdefault(week_index, []).append(point)
+
+    return [
+        {
+            "week_label": f"Week {week_index}",
+            "mean_elasticity": float(np.mean(points)),
+            "n_obs": len(points),
+        }
+        for week_index, points in sorted(buckets.items())
+    ]
+
+
 def compute_outcome_metrics(session: Session, force_refresh: bool = False) -> OutcomeMetrics:
     """FR-23: all six Outcome-view metrics in one pass. Cached in-process
     for `settings.metrics_cache_seconds` (addendum: "in-process/in-memory

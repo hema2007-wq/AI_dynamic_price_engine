@@ -187,6 +187,14 @@ class Orchestrator:
             routing_reason=routing.reason,
             rationale_text=rationale.text,
             rationale_source=rationale.source,
+            cost=sku.base_cost,
+            unclipped_lerner_price=optimizer_result.unclipped_lerner_price,
+            floor_price=guardrail_result.floor,
+            ceiling_price=guardrail_result.ceiling,
+            confidence=optimizer_result.confidence_factor,
+            forecast_p10=forecast.p10,
+            forecast_p90=forecast.p90,
+            elasticity_is_fallback=elasticity.is_fallback,
         )
 
         if guardrail_result.suppressed_min_interval:

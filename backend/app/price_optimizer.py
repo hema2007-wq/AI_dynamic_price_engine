@@ -49,6 +49,7 @@ class OptimalPriceResult:
     unclipped_lerner_price: float
     elasticity_used: float
     confidence_width: float
+    confidence_factor: float
     allowed_move_pct: float
     forecast_p50: float
 
@@ -95,6 +96,7 @@ def compute_optimal_price(
         unclipped_lerner_price=lerner_price,
         elasticity_used=eps,
         confidence_width=ci_width,
+        confidence_factor=confidence_factor,
         allowed_move_pct=allowed_move_pct,
         forecast_p50=forecast.p50,
     )
